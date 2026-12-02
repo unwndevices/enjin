@@ -94,25 +94,35 @@ size_t LuaPlatform::getMemoryUsage(lua_State* L) {
 
 void LuaPlatform::tuneGarbageCollector(lua_State* L) {
     if (!L) return;
-    
-#ifdef VCV_RACK
-    // Desktop: Use standard GC settings
-    lua_gc(L, LUA_GCSETPAUSE, 200);     // Run GC when memory grows by 200%
-    lua_gc(L, LUA_GCSETSTEPMUL, 200);   // GC speed multiplier
-    
-#elif defined(ESP32)
-    // ESP32: More aggressive GC for memory-constrained environment
-    lua_gc(L, LUA_GCSETPAUSE, 120);     // Run GC when memory grows by 120%
-    lua_gc(L, LUA_GCSETSTEPMUL, 400);   // Faster GC stepping
-    
-    // Set memory limits based on available heap
-    size_t free_heap = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    if (free_heap < 100 * 1024) {  // Less than 100KB free
-        // Very aggressive GC
-        lua_gc(L, LUA_GCSETPAUSE, 100);
-        lua_gc(L, LUA_GCSETSTEPMUL, 600);
-    }
+
+    // The collector runs in slices, the same on every host (Tomodachi #693):
+    // no frame pays for a whole collection. Lua 5.4's incremental step does
+    // (2^stepsize / 16) * stepmul units of work (about one table slot or one
+    // swept object each) and runs every 2^stepsize bytes allocated; its
+    // default (stepsize 13, 8 KB) with stepmul 400 covered a whole cycle over
+    // the applets' 130 to 500 KB heaps, and the device paid it in one frame
+    // (Grid 35 ms, Lira 18, Marble Maze 10: the #684 profile).
+    //
+    // - stepsize 9: a step every 512 bytes allocated, of 512 units of work
+    //   (well under 1 ms on the device over Grid's heap, where a whole cycle
+    //   is about 30k units and took 35 ms).
+    // - stepmul 16: the collector's speed against allocation, one unit a
+    //   byte, so a frame pays for what it allocates: Grid's 0.4 to 1 KB a
+    //   frame, a cycle over 40 to 50 frames instead of one. The slower the
+    //   collector, the more the heap grows during a cycle: 3 to 4 % past the
+    //   pause's threshold over the shipped applets (host runs of Grid, Lira
+    //   and Marble Maze).
+    // - pause 120: a cycle starts when the heap is 1.2x what the last one left,
+    //   as before.
+    // The indivisible parts (the atomic phase, one table's traversal) are
+    // under 1 % of a cycle over those applets' heaps.
+    int pause = 120;
+#ifdef ESP32
+    // Little left in the 8-bit heaps (the Lua heap is in PSRAM): collect
+    // without a pause, still in slices.
+    if (heap_caps_get_free_size(MALLOC_CAP_8BIT) < 100 * 1024) pause = 100;
 #endif
+    lua_gc(L, LUA_GCINC, pause, 16, 9);
 }
 
 //==============================================================================
