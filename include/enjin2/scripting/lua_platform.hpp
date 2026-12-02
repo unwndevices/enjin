@@ -101,7 +101,9 @@ public:
     static size_t getMemoryUsage(lua_State* L);
     
     /**
-     * @brief Platform-specific garbage collection tuning
+     * @brief The collector in slices, the same on every host (Tomodachi #693):
+     *        an incremental step does a bounded slice of a cycle, paced by
+     *        allocation, so no frame pays for a whole collection.
      * @param L Lua state
      */
     static void tuneGarbageCollector(lua_State* L);
