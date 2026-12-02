@@ -85,15 +85,10 @@ size_t LuaPlatform::getMemoryUsage(lua_State* L) {
     return lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
     
 #elif defined(ESP32)
-    // ESP32: Combine Lua memory with ESP32 heap info
-    size_t lua_memory = lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
-    
-    // Add ESP32 heap information for debugging
-    multi_heap_info_t info;
-    heap_caps_get_info(&info, MALLOC_CAP_8BIT);
-    
-    // Return Lua memory usage (ESP32 heap info available separately)
-    return lua_memory;
+    // Lua's own count, two counters. No heap query here: heap_caps_get_info
+    // walks every heap's blocks under its lock with interrupts masked, and a
+    // caller logging this every 2 s paid that walk in its frame (Tomodachi #692).
+    return lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
 #endif
 }
 
