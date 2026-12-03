@@ -3,7 +3,8 @@
 // The three pixel faces every host has (ADR-0029): monogram (the default), body
 // and display. One copy of each face's data: the tables are inline variables.
 // Only pixel faces are listed here, and so by Lua's gfx.setFont; a smooth face
-// (ADR-0043) is the Shell's, drawn on a coverage canvas.
+// (ADR-0043) is the Shell's, drawn on a coverage canvas: rubik19.h and
+// rubik22.h, the dynamic bar's, included by what draws the bar.
 
 #include "enjin2/graphics/faces/body.h"
 #include "enjin2/graphics/faces/display.h"

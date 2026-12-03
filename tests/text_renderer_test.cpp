@@ -15,6 +15,8 @@
 #include <enjin2/graphics/canvas.hpp>
 #include <enjin2/graphics/coverage_canvas.hpp>
 #include <enjin2/graphics/faces/faces.hpp>
+#include <enjin2/graphics/faces/rubik19.h>
+#include <enjin2/graphics/faces/rubik22.h>
 #include <enjin2/graphics/palette.hpp>
 #include <enjin2/graphics/text_renderer.hpp>
 
@@ -489,8 +491,33 @@ static void test_smooth_face_on_an_indexed_canvas_raises() {
            "a smooth face on a coverage canvas draws");
 }
 
+static void test_the_bar_faces_have_ascii_and_latin1() {
+    printf("--- the dynamic bar's Rubik faces draw printable ASCII and Latin-1 (Tomodachi #695) ---\n");
+    // Runs before anything fills reportMissing's 64 slots, so a missing glyph is logged.
+    text::missingLog() = &countingLog;
+    g_logged = 0;
+    for (const Face* f : {&faces::rubik19, &faces::rubik22}) {
+        for (uint32_t cp = 0x20; cp <= 0xFF; ++cp) {
+            if (cp > 0x7E && cp < 0xA0) continue;  // DEL and the C1 controls: no characters
+            if (cp == 0xAD) continue;              // the soft hyphen: invisible, no glyph
+            char s[3] = {};
+            if (cp < 0x80) {
+                s[0] = char(cp);
+            } else {
+                s[0] = char(0xC0 | (cp >> 6));
+                s[1] = char(0x80 | (cp & 0x3F));
+            }
+            Bar b;
+            TextRenderer<RoleCoverage>(b.c).setFont(*f).draw(s, 0, 0);
+        }
+    }
+    ASSERT(g_logged == 0, "no tofu in either face");
+    text::missingLog() = &text::defaultMissingLog;
+}
+
 int main() {
     buildTwins();
+    test_the_bar_faces_have_ascii_and_latin1();
     test_smooth_glyph_lands_as_role_and_coverage();
     test_both_depths_share_one_layout();
     test_smooth_face_on_an_indexed_canvas_raises();
