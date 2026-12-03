@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796260216540,
+  "lastUpdate": 1796312108723,
   "repoUrl": "https://github.com/unwndevices/enjin",
   "entries": {
     "enjin2 Benchmarks": [
@@ -11059,6 +11059,246 @@ window.BENCHMARK_DATA = {
             "name": "resting Star frame: redraw only (reference)",
             "value": 26773.5,
             "range": "± 0.92%",
+            "unit": "ns/op"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "ciro@unwn.dev",
+            "name": "Ciro Caputo Viglione",
+            "username": "unwndevices"
+          },
+          "committer": {
+            "email": "ciro@unwn.dev",
+            "name": "Ciro Caputo Viglione",
+            "username": "unwndevices"
+          },
+          "distinct": false,
+          "id": "2dd5191e89e3f174790ed2c921a48e90b7392060",
+          "message": "feat(faces): the dynamic bar's Rubik smooth faces, and every face's licence (Tomodachi #695, ADR-0043)\n\nrubik19 (Rubik 500 at 19 px) and rubik22 (Rubik 600 at 22 px): 4-bit\ncoverage, U+0020..U+00FF, baked with ttf2enjin.py --bits 4 --weight from\nTomodachi's pixel_fonts/Rubik.ttf (the google/fonts variable TTF). Not in\nfaces::all: gfx.setFont never lists a smooth face. Each header carries\nRubik's copyright and the SIL Open Font License 1.1.\n\nThe three pixel faces regenerate with their copyright and licence lines\n(monogram: datagoblin, CC0; body: 1980 v23 by Void, Typevore License;\ndisplay: KarenFat by Paul Spades, CC0 as the NB Pixel Font Bundle\npublishes it); their data is byte-identical.\n\nA test draws every printable ASCII and Latin-1 character in both smooth\nfaces and finds no tofu.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T03:07:45+01:00",
+          "tree_id": "aa6ab0c94637ea6f34b1eee8593157521df89699",
+          "url": "https://github.com/unwndevices/enjin/commit/2dd5191e89e3f174790ed2c921a48e90b7392060"
+        },
+        "date": 1796312108151,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "canvas4: setPixel",
+            "value": 30,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "canvas4: clear",
+            "value": 130,
+            "range": "± 0.76%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "canvas4: fillRect 32x32",
+            "value": 130,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "canvas4: drawCircle r16",
+            "value": 290,
+            "range": "± 0.34%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "canvas4: blit 128x128 sprite",
+            "value": 79298.5,
+            "range": "± 0.04%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "canvas8: setPixel",
+            "value": 30,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "canvas8: fillRect 32x32",
+            "value": 992,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "compositor: composite 4 layers",
+            "value": 3636.5,
+            "range": "± 0.54%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "compositor: compositeDirty full-frame (4 layers)",
+            "value": 31599,
+            "range": "± 0.09%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::addObject x1",
+            "value": 260,
+            "range": "± 0.38%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::addObject x8",
+            "value": 621,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::addObject x16",
+            "value": 1022,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::addObject x32",
+            "value": 2455,
+            "range": "± 0.55%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::addObject x48",
+            "value": 4028,
+            "range": "± 1.77%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "object::addComponent<C_Position>",
+            "value": 70,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "object::removeComponent<C_Position>",
+            "value": 80,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::update x1 objects",
+            "value": 30,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::update x8 objects",
+            "value": 69.5,
+            "range": "± 13.12%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::update x16 objects",
+            "value": 110,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::update x32 objects",
+            "value": 200,
+            "range": "± 0.5%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "scene::update x48 objects",
+            "value": 290,
+            "range": "± 3.2%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua engine: init+shutdown",
+            "value": 31954.5,
+            "range": "± 1.66%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua engine: executeString (noop script)",
+            "value": 851.5,
+            "range": "± 3.03%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua binding: engine.time.delta call",
+            "value": 1467.5,
+            "range": "± 5.73%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua binding: math.clamp call",
+            "value": 2424,
+            "range": "± 3.97%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua proxy: find+field round-trip",
+            "value": 2605,
+            "range": "± 9.02%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua event: emit dispatch",
+            "value": 1463,
+            "range": "± 9.43%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "lua GC: full collect",
+            "value": 5740.5,
+            "range": "± 0.53%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "star body: fill",
+            "value": 8536,
+            "range": "± 0.35%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "star body: paint",
+            "value": 1162,
+            "range": "± 0%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "star (13 Shapes): fill",
+            "value": 21320,
+            "range": "± 0.54%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "star (13 Shapes): fill + paint",
+            "value": 23975,
+            "range": "± 0.51%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "5x5 sim: one 30 Hz tick (4 sub-steps)",
+            "value": 1723,
+            "range": "± 1.16%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "warp: the Star's points (13 Shapes)",
+            "value": 2004,
+            "range": "± 0.05%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "moving Star frame: tick + warp + fill + paint",
+            "value": 32851.5,
+            "range": "± 2.18%",
+            "unit": "ns/op"
+          },
+          {
+            "name": "resting Star frame: redraw only (reference)",
+            "value": 28684,
+            "range": "± 0.39%",
             "unit": "ns/op"
           }
         ]
