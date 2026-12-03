@@ -9,13 +9,17 @@
 //     the layer's edge.
 //   * The state is sticky and lives on the canvas: one canvas's settings never
 //     reach another.
+//   * Two kinds of face, one layout (ADR-0043): a smooth face (4-bit coverage)
+//     writes role<<4|coverage on a coverage canvas and raises on an indexed one.
 
 #include <enjin2/graphics/canvas.hpp>
+#include <enjin2/graphics/coverage_canvas.hpp>
 #include <enjin2/graphics/faces/faces.hpp>
 #include <enjin2/graphics/palette.hpp>
 #include <enjin2/graphics/text_renderer.hpp>
 
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -373,7 +377,123 @@ static void test_line_width_under_the_rule() {
     ASSERT(t.lineWidth("abcdefgh") == 48, "clip: the whole advance, cut when drawn");
 }
 
+// ---- smooth faces (ADR-0043) -------------------------------------------------
+// One glyph table's metrics, two depths: kPix (1 bit, every ink pixel set) and
+// kSmooth (4-bit coverage, every ink pixel nonzero). U+0020..U+0042:
+//   ' ' advance 3, no ink;  '.' 1x1;  '?' 2x3 (the tofu's advance);
+//   'A' 4x4, coverage 1..14,15,15 row by row;  'B' 2x2 at xOffset -1, so its
+//   left column lands on A's right one in "AB": coverage 14 3 / 2 9.
+static const uint8_t kPixBits[] = {0x80, 0xFC, 0xFF, 0xFF, 0xF0};
+static const uint8_t kSmoothBits[] = {0xF0,                                            // '.'
+                                      0xFF, 0xFF, 0xFF,                                // '?'
+                                      0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xFF,  // 'A'
+                                      0xE3, 0x29};                                     // 'B'
+static GFXglyph kTwinGlyphs[2][0x43 - 0x20];
+static GFXfont kPixFont, kSmoothFont;
+static Face kPix{"pix", &kPixFont, 5, 4, 1};
+static Face kSmooth{"smooth", &kSmoothFont, 5, 4, 4};
+
+static void buildTwins() {
+    struct G { uint32_t cp; uint16_t pixOff, smoothOff; uint8_t w, h, adv; int8_t xo, yo; };
+    const G gs[] = {{' ', 0, 0, 0, 0, 3, 0, 0},     {'.', 0, 0, 1, 1, 2, 0, -1},
+                    {'?', 1, 1, 2, 3, 3, 0, -3},    {'A', 2, 4, 4, 4, 5, 0, -4},
+                    {'B', 4, 12, 2, 2, 2, -1, -2}};
+    for (const G& g : gs) {
+        kTwinGlyphs[0][g.cp - 0x20] = {g.pixOff, g.w, g.h, g.adv, g.xo, g.yo};
+        kTwinGlyphs[1][g.cp - 0x20] = {g.smoothOff, g.w, g.h, g.adv, g.xo, g.yo};
+    }
+    kPixFont = {const_cast<uint8_t*>(kPixBits), kTwinGlyphs[0], 0x20, 0x42, 7};
+    kSmoothFont = {const_cast<uint8_t*>(kSmoothBits), kTwinGlyphs[1], 0x20, 0x42, 7};
+}
+
+struct Bar {
+    uint8_t bytes[96 * 48] = {};
+    CoverageCanvas c{bytes, 96, 48};
+    uint8_t at(int x, int y) const { return bytes[y * 96 + x]; }
+};
+
+static void test_smooth_glyph_lands_as_role_and_coverage() {
+    printf("--- a smooth glyph writes role<<4|coverage, the more covered pixel staying ---\n");
+    Bar b;
+    TextRenderer<RoleCoverage> t(b.c);
+    t.setFont(kSmooth).setTextColor(ROLE_ACCENT);
+    t.draw("A", 10, 20);  // baseline 25: A's rows are y 21..24
+    ASSERT(b.at(10, 21) == 0x41 && b.at(13, 21) == 0x44, "A's first row: coverage 1 and 4, in the accent role");
+    ASSERT(b.at(11, 22) == 0x46 && b.at(12, 23) == 0x4B, "a row that starts mid-byte reads its nibbles in order");
+    ASSERT(b.at(13, 24) == 0x4F, "full coverage is 15");
+    ASSERT(b.at(10, 20) == 0 && b.at(14, 21) == 0 && b.at(10, 25) == 0, "nothing outside the ink box");
+
+    Bar ab;
+    TextRenderer<RoleCoverage>(ab.c).setFont(kSmooth).setTextColor(ROLE_TEXT).draw("AB", 0, 0);
+    // Baseline 5: A's rows are y 1..4, x 0..3; B's pen is 5, its columns x 4..5, rows y 3..4.
+    ASSERT(ab.at(4, 3) == 0x3E && ab.at(5, 3) == 0x33 && ab.at(5, 4) == 0x39, "B's own pixels");
+    Bar ov;
+    kTwinGlyphs[1]['B' - 0x20].xOffset = -2;  // B's left column on A's right one
+    TextRenderer<RoleCoverage>(ov.c).setFont(kSmooth).setTextColor(ROLE_TEXT).draw("AB", 0, 0);
+    kTwinGlyphs[1]['B' - 0x20].xOffset = -1;
+    ASSERT(ov.at(3, 3) == 0x3E, "B's 14 over A's 12: the 14 stays");
+    ASSERT(ov.at(3, 4) == 0x3F, "B's 2 over A's 15: the 15 stays");
+
+    Bar px;
+    TextRenderer<RoleCoverage>(px.c).setFont(kPix).setTextColor(ROLE_MUTED).draw("A", 0, 0);
+    ASSERT(px.at(0, 1) == 0x2F && px.at(3, 4) == 0x2F, "a pixel face on a coverage canvas writes full coverage");
+}
+
+static void test_both_depths_share_one_layout() {
+    printf("--- a pixel face and a smooth face with one glyph table lay out alike ---\n");
+    struct Case { const char* s; TextOverflow o; int16_t w; int x; TextAlign a; uint8_t size; };
+    const Case cases[] = {
+        {"AB A.AB AAAA", TextOverflow::Wrap, 16, 2, TextAlign::Left, 1},
+        {"ABABABAB", TextOverflow::Ellipsis, 20, 90, TextAlign::Right, 1},
+        {"A\xC3\xA9 B\nAA", TextOverflow::Clip, 0, 48, TextAlign::Center, 2},  // é is a tofu
+    };
+    for (const Case& k : cases) {
+        Canvas idx = blank();
+        Bar cov;
+        TextRenderer<Pixel4> ti(idx);
+        TextRenderer<RoleCoverage> tc(cov.c);
+        ti.setFont(kPix).setTextSize(k.size).setTextWrap(k.o, k.w);
+        tc.setFont(kSmooth).setTextSize(k.size).setTextWrap(k.o, k.w);
+        ASSERT(ti.width(k.s) == tc.width(k.s) && ti.lineHeight() == tc.lineHeight() && ti.ascent() == tc.ascent(),
+               "width, line height and ascent agree");
+        const int li = ti.draw(k.s, k.x, 3, k.a), lc = tc.draw(k.s, k.x, 3, k.a);
+        ASSERT(li == lc && li > 0, "the same lines");
+        ASSERT(idx.text().cursorX == cov.c.text().cursorX && idx.text().cursorY == cov.c.text().cursorY,
+               "the cursor ends at the same place");
+        bool sameInk = true;
+        for (int y = 0; y < 48; ++y)
+            for (int x = 0; x < 96; ++x)
+                if ((idx.getPixel(int16_t(x), int16_t(y)).value != kT) != (cov.at(x, y) != 0)) sameInk = false;
+        ASSERT(sameInk, k.s);
+    }
+}
+
+static void test_smooth_face_on_an_indexed_canvas_raises() {
+    printf("--- a smooth face on an indexed canvas raises ---\n");
+    const auto raises = [](auto&& fn) {
+        try { fn(); } catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    Canvas c = blank();
+    ASSERT(raises([&] { TextRenderer<Pixel4>(c).setFont(kSmooth); }), "setFont on a Canvas4");
+    Canvas8<16, 16> c8;
+    ASSERT(raises([&] { TextRenderer<uint8_t>(c8).setFont(kSmooth); }), "setFont on a Canvas8");
+    c.text().face = &kSmooth;  // the state set behind the renderer's back
+    ASSERT(raises([&] { TextRenderer<Pixel4>(c).draw("A", 0, 0); }), "draw");
+    ASSERT(ink(c).empty(), "and draws nothing");
+    Bar b;
+    Face two = kSmooth;
+    two.bits = 2;
+    ASSERT(raises([&] { TextRenderer<RoleCoverage>(b.c).setFont(two); }), "a face is 1 or 4 bits, on any canvas");
+    ASSERT(!raises([&] { TextRenderer<RoleCoverage>(b.c).setFont(kSmooth).draw("A", 0, 0); }),
+           "a smooth face on a coverage canvas draws");
+}
+
 int main() {
+    buildTwins();
+    test_smooth_glyph_lands_as_role_and_coverage();
+    test_both_depths_share_one_layout();
+    test_smooth_face_on_an_indexed_canvas_raises();
     test_line_width_under_the_rule();
     test_y_is_the_top_of_the_line();
     test_width_is_the_advance();

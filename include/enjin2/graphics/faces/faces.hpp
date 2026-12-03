@@ -1,7 +1,9 @@
 #pragma once
 
-// The three faces every host has (ADR-0029): monogram (the default), body and
-// display. One copy of each face's data: the tables are inline variables.
+// The three pixel faces every host has (ADR-0029): monogram (the default), body
+// and display. One copy of each face's data: the tables are inline variables.
+// Only pixel faces are listed here, and so by Lua's gfx.setFont; a smooth face
+// (ADR-0043) is the Shell's, drawn on a coverage canvas.
 
 #include "enjin2/graphics/faces/body.h"
 #include "enjin2/graphics/faces/display.h"
@@ -11,9 +13,16 @@
 
 namespace enjin2::faces {
 
-/// Every face, the default first.
-inline const Face* const all[] = {&monogram, &body, &display};
+/// Every pixel face, the default first.
+inline constexpr const Face* all[] = {&monogram, &body, &display};
 inline constexpr int count = 3;
+
+constexpr bool allPixelFaces() {
+    for (const Face* f : all)
+        if (f->bits != 1) return false;
+    return true;
+}
+static_assert(allPixelFaces(), "gfx.setFont lists pixel faces only; a smooth face is not one of faces::all");
 /// Their names, in the same order (Lua's Font enum).
 inline constexpr const char* kNames[] = {"monogram", "body", "display"};
 

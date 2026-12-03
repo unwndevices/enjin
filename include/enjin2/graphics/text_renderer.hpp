@@ -2,7 +2,8 @@
 #define ENJIN2_GRAPHICS_TEXT_RENDERER_HPP
 
 // The one text route (ADR-0029): every string on every host, from native code
-// and from Lua, is drawn here, in one of the three faces (faces/faces.hpp).
+// and from Lua, is drawn here: in one of the three pixel faces (faces/faces.hpp)
+// on an indexed canvas, or in a smooth face on a coverage canvas (ADR-0043).
 //
 // The rules:
 //  - y is the top of the line; the baseline is y + ascent * size.
@@ -14,12 +15,20 @@
 //    Wrapping breaks at spaces, and inside a word only when the word is longer
 //    than the line.
 //
+// Two kinds of face, one layout (the rules above, the advances, the line
+// metrics), and a glyph writer per depth (Face::bits): a pixel face (1 bit)
+// sets a Palette index, as Canvas4 and Canvas8 hold; a smooth face (4-bit
+// coverage) writes `role<<4 | coverage` on a coverage canvas
+// (coverage_canvas.hpp), where a pixel face writes full coverage. A smooth face
+// on an indexed canvas raises (std::invalid_argument), at setFont and at draw.
+//
 // The state (face, colour, overflow, box width, cursor, scale, outline, shader,
 // clip window) lives on the canvas (TextState, text_state.hpp): a renderer is a
 // view of one canvas's state, cheap to make, and every setting it makes stays
 // on that canvas until changed.
 
 #include "canvas.hpp"
+#include "coverage_canvas.hpp"
 #include "corner_watch.hpp"  // corner cuts: text a rounded screen hides (host only)
 #include "effect.hpp"
 #include "faces/faces.hpp"
@@ -28,6 +37,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <type_traits>
 
@@ -231,7 +242,8 @@ public:
 
     // ---- the state (sticky, on the canvas) ---------------------------------
 
-    TextRenderer& setFont(const Face& face) { s_.face = &face; return *this; }
+    /// Raises (std::invalid_argument) for a smooth face on an indexed canvas.
+    TextRenderer& setFont(const Face& face) { checkFace(face); s_.face = &face; return *this; }
     const Face& face() const { return s_.face ? *s_.face : faces::monogram; }
 
     TextRenderer& setTextColor(uint8_t index) { s_.color = index; return *this; }
@@ -305,6 +317,7 @@ public:
      */
     int draw(std::string_view s, int x, int y, TextAlign align = TextAlign::Left) {
         const Face& f = face();
+        checkFace(f);
         const int boxW = boxWidth(x, align);
         int left;
         switch (align) {
@@ -351,13 +364,29 @@ private:
         TextInk* prev_;
     };
 
+    /// A coverage canvas: a byte is `role<<4 | coverage`, not a Palette index.
+    static constexpr bool kCoverage = std::is_same_v<TPixel, RoleCoverage>;
+
     static constexpr uint8_t toIndex(TPixel p) {
         if constexpr (std::is_same_v<TPixel, uint8_t>) return p;
+        else if constexpr (kCoverage) return p.role();
         else return p.value;
     }
     static constexpr TPixel fromIndex(uint8_t i) {
         if constexpr (std::is_same_v<TPixel, uint8_t>) return i;
         else return TPixel(i);
+    }
+
+    /// A face this canvas can draw: a pixel face anywhere, a smooth face on a
+    /// coverage canvas only.
+    void checkFace(const Face& f) const {
+        if (f.bits == 1 || (f.bits == 4 && kCoverage)) return;
+        if (f.bits == 4)
+            throw std::invalid_argument(std::string("text: ") + f.name +
+                                        " is a smooth face (4-bit coverage); it draws on a coverage canvas, "
+                                        "not an indexed one");
+        throw std::invalid_argument(std::string("text: ") + f.name + " has " + std::to_string(f.bits) +
+                                    " bits per pixel; a face has 1 or 4");
     }
 
     int boxWidth(int x, TextAlign align) const {
@@ -419,7 +448,8 @@ private:
         return pen;
     }
 
-    void plot(int px, int py, int cx0, int cx1, bool outlinePass) {
+    /// One ink pixel at @p coverage (15 for a pixel face's set bit).
+    void plot(int px, int py, int cx0, int cx1, bool outlinePass, uint8_t coverage) {
         if (px < cx0 || px >= cx1 || py < s_.clipY0 || py >= s_.clipY1) return;
         if (px < 0 || py < 0 || px >= canvas_.getWidth() || py >= canvas_.getHeight()) return;
         uint8_t c;
@@ -427,13 +457,22 @@ private:
         else if (s_.hasEffect) c = s_.effect.shadePixel(s_.color, static_cast<int16_t>(px), static_cast<int16_t>(py));
         else c = s_.color;
         if (!outlinePass && ink_) ink_->pixel(px, py);
-        canvas_.setPixel(static_cast<int16_t>(px), static_cast<int16_t>(py), fromIndex(c));
+        const auto x = static_cast<int16_t>(px), y = static_cast<int16_t>(py);
+        if constexpr (kCoverage) {
+            // Where two glyphs' edges meet (a negative bearing, the outline
+            // under the fill), the more covered pixel stays; a tie goes to the
+            // later write.
+            if (canvas_.getPixel(x, y).coverage() > coverage) return;
+            canvas_.setPixel(x, y, RoleCoverage(c, coverage));
+        } else {
+            canvas_.setPixel(x, y, fromIndex(c));
+        }
     }
 
-    void block(int bx, int by, int cx0, int cx1, bool outlinePass) {
+    void block(int bx, int by, int cx0, int cx1, bool outlinePass, uint8_t coverage = 15) {
         const int size = s_.size;
         for (int sy = 0; sy < size; ++sy)
-            for (int sx = 0; sx < size; ++sx) plot(bx + sx, by + sy, cx0, cx1, outlinePass);
+            for (int sx = 0; sx < size; ++sx) plot(bx + sx, by + sy, cx0, cx1, outlinePass, coverage);
     }
 
     /// Stamp one character with its pen at (pen, baseline); returns its advance at size 1.
@@ -454,6 +493,22 @@ private:
             return adv;
         }
         const uint8_t* bits = f.font->bitmap + g->bitmapOffset;
+        if constexpr (kCoverage) {
+            if (f.bits == 4) {
+                // Two pixels a byte, the left one in the high nibble.
+                int n = 0;
+                for (int row = 0; row < g->height; ++row) {
+                    for (int col = 0; col < g->width; ++col, ++n) {
+                        const uint8_t byte = bits[n >> 1];
+                        const uint8_t cov = (n & 1) ? (byte & 0x0F) : (byte >> 4);
+                        if (!cov) continue;
+                        block(pen + (g->xOffset + col) * size, baseline + (g->yOffset + row) * size, cx0, cx1,
+                              outlinePass, cov);
+                    }
+                }
+                return g->xAdvance;
+            }
+        }
         int bit = 0;
         for (int row = 0; row < g->height; ++row) {
             for (int col = 0; col < g->width; ++col, ++bit) {

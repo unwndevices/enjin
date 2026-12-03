@@ -18,7 +18,13 @@ glyphs so the mono raster is hinting-independent). Two claims:
   4. `--glyphs` — a text glyph file merges over the raster (adds and overrides),
      cropped to its ink; and the `--face-name` form wraps it all in an
      enjin2::Face inside namespace enjin2::faces.
+  5. `--bits 4` (a smooth face, ADR-0043) — coverage levels packed two pixels a
+     byte, the left in the high nibble, as enjin2::TextRenderer reads them; the
+     Face carries bits 4; `--weight` sets a variable font's wght; the
+     copyright and licence lines reach the header.
 """
+import contextlib
+import io
 import os
 import re
 import sys
@@ -195,6 +201,104 @@ def test_face_form_cli():
           "the face form states its regenerate command")
 
 
+def test_coverage_packs_two_pixels_a_byte():
+    g = ttf2enjin.Glyph(0x41, 3, 2, 4, 0, -2, [[1, 2, 3], [15, 0, 9]])
+    check(ttf2enjin.pack_bits(g, 4) == bytes([0x12, 0x3F, 0x09]),
+          "levels pack high nibble first, rows running on (got %r)" % ttf2enjin.pack_bits(g, 4))
+    odd = ttf2enjin.Glyph(0x42, 3, 1, 4, 0, -1, [[7, 8, 9]])
+    check(ttf2enjin.pack_bits(odd, 4) == bytes([0x78, 0x90]),
+          "an odd count ends on a byte, padded with a zero nibble")
+
+
+def test_coverage_levels_follow_the_ink():
+    # blocks.ttf's 'A' is a 6x10 px block at 16 px; at 15 px it is 5.625 x 9.375 px,
+    # its top on the baseline's grid: the top row 3/8 covered, the right column 5/8.
+    glyphs, _ = ttf2enjin.rasterize(FIXTURE, 15, 0x41, 0x41, bits=4)
+    a = glyphs[0]
+    check((a.width, a.height) == (6, 10), "the ink box holds the partial row and column "
+          "(got %dx%d)" % (a.width, a.height))
+    check(all(v == 15 for row in a.bits[1:] for v in row[:5]), "the interior is full ink (15)")
+    check(all(row[5] == 9 for row in a.bits[1:]), "the right column is 5/8 covered: level 9")
+    check(all(v == 6 for v in a.bits[0][:5]), "the top row is 3/8 covered: level 6")
+
+
+def _variable_font(path):
+    """A one-glyph variable TTF: 'A' is a bar 200 units wide at wght 400, 400 at 900."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib.tables.TupleVariation import TupleVariation
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef", "A"])
+    fb.setupCharacterMap({0x41: "A"})
+    pen = TTGlyphPen(None)
+    pen.moveTo((100, 0)); pen.lineTo((100, 700)); pen.lineTo((300, 700)); pen.lineTo((300, 0))
+    pen.closePath()
+    fb.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "A": pen.glyph()})
+    fb.setupHorizontalMetrics({".notdef": (600, 0), "A": (600, 100)})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Var", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=800, usWinAscent=800, usWinDescent=200)
+    fb.setupPost()
+    fb.setupFvar([("wght", 400, 400, 900, "Weight")], [])
+    fb.setupGvar({"A": [TupleVariation({"wght": (0, 1.0, 1.0)},
+                                       [(0, 0), (0, 0), (200, 0), (200, 0)] + [(0, 0)] * 4)]})
+    fb.save(path)
+
+
+def test_weight_sets_the_wght_axis():
+    fd, var = tempfile.mkstemp(suffix=".ttf")
+    os.close(fd)
+    try:
+        _variable_font(var)
+        light = ttf2enjin.rasterize(var, 20, 0x41, 0x41, bits=4, weight=400)[0][0]
+        heavy = ttf2enjin.rasterize(var, 20, 0x41, 0x41, bits=4, weight=900)[0][0]
+        check((light.width, heavy.width) == (4, 8),
+              "the bar is 4 px wide at 400 and 8 px at 900 (got %d, %d)" % (light.width, heavy.width))
+        for bad, why in ((var, 1000), (FIXTURE, 400)):
+            try:
+                ttf2enjin.rasterize(bad, 20, 0x41, 0x41, weight=why)
+                check(False, "--weight %d on %s is refused" % (why, os.path.basename(bad)))
+            except ValueError:
+                check(True, "")
+    finally:
+        os.unlink(var)
+
+
+def test_smooth_face_cli():
+    fd, out = tempfile.mkstemp(suffix=".h")
+    os.close(fd)
+    try:
+        rc = ttf2enjin.main([FIXTURE, "--size", "16", "--first", "0x20", "--last", "0x43",
+                             "--bits", "4", "--name", "blocks", "--face-name", "blocks",
+                             "--ascent", "10", "--cap-height", "10",
+                             "--copyright", "Copyright 2026 Nobody",
+                             "--licence", "SIL Open Font License 1.1", "-o", out])
+        with open(out) as f:
+            text = f.read()
+    finally:
+        os.unlink(out)
+    check(rc == 0, "the smooth face CLI exits 0")
+    check('inline constexpr ::enjin2::Face blocks{"blocks", &blocksFont, 10, 10, 4};' in text,
+          "the Face carries bits 4")
+    check("// Copyright: Copyright 2026 Nobody" in text and
+          "// Licence: SIL Open Font License 1.1" in text,
+          "the copyright and licence lines are in the header")
+    # 'A' (6x10, all 15) is 30 bytes of 0xFF at its offset.
+    m = re.search(r"\{\s*(\d+),\s+6,\s+10,\s+8,\s+0,\s+-10 \},   // 0x41", text)
+    check(m is not None and int(m.group(1)) == 0, "'A' is first in the bitmap, 6x10")
+    bitmap = bytes(int(b, 16) for b in re.findall(r"0x([0-9A-F]{2}),",
+                                                   text.split("Bitmaps[] = {")[1].split("};")[0]))
+    check(bitmap[:30] == b"\xff" * 30 and len(bitmap) == 3 * 30,
+          "A, B and C pack to 30 bytes each, A all full ink")
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            ttf2enjin.main([FIXTURE, "--size", "16", "--bits", "4", "--glyphs", "x.txt",
+                            "--face-name", "b", "--ascent", "1", "--cap-height", "1"])
+        check(False, "--glyphs with --bits 4 is refused")
+    except SystemExit as e:
+        check(e.code == 2, "--glyphs with --bits 4 is a usage error")
+
+
 def main():
     test_golden_bytes()
     test_packing_is_byte_aligned()
@@ -205,6 +309,10 @@ def main():
     test_glyph_file_parses_and_crops()
     test_glyph_file_merges_over_raster()
     test_face_form_cli()
+    test_coverage_packs_two_pixels_a_byte()
+    test_coverage_levels_follow_the_ink()
+    test_weight_sets_the_wght_axis()
+    test_smooth_face_cli()
     print("ttf2enjin: %d passed, %d failed" % (_passes, _failures))
     return 1 if _failures else 0
 
