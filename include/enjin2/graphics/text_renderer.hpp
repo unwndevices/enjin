@@ -492,6 +492,10 @@ private:
                         block(pen + xx * size, baseline + (top + yy) * size, cx0, cx1, outlinePass);
             return adv;
         }
+        // A glyph wholly outside the clip draws nothing: skip its bitmap.
+        const int gx0 = pen + g->xOffset * size, gx1 = gx0 + g->width * size;
+        const int gy0 = baseline + g->yOffset * size, gy1 = gy0 + g->height * size;
+        if (gx1 <= cx0 || gx0 >= cx1 || gy1 <= s_.clipY0 || gy0 >= s_.clipY1) return g->xAdvance;
         const uint8_t* bits = f.font->bitmap + g->bitmapOffset;
         if constexpr (kCoverage) {
             if (f.bits == 4) {
