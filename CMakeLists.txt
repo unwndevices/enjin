@@ -95,6 +95,8 @@ target_sources(enjin2_graphics PRIVATE
     # (ADR-0026, Tomodachi #459)
     src/graphics/oklab.cpp
     src/graphics/role_dither.cpp
+    # Smooth shapes on the coverage canvas (Tomodachi #713)
+    src/graphics/coverage_shapes.cpp
     # Retained layered-sprite instance: reconstruction + animation
     # (ADR-0004, Tomodachi #96)
     src/graphics/layered_sprite.cpp

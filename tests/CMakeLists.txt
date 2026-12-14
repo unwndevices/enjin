@@ -1529,3 +1529,15 @@ target_include_directories(recomposite_parity_test PRIVATE
 target_link_libraries(recomposite_parity_test PRIVATE
     enjin2_core enjin2_graphics)
 add_test(NAME recomposite_parity_test COMMAND recomposite_parity_test)
+
+# Smooth shapes on the coverage canvas: pills, outlines, dots, cut-outs
+# (Tomodachi #713)
+add_executable(coverage_shapes_test
+    coverage_shapes_test.cpp
+)
+target_include_directories(coverage_shapes_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_link_libraries(coverage_shapes_test PRIVATE
+    enjin2_core enjin2_graphics)
+add_test(NAME coverage_shapes_test COMMAND coverage_shapes_test)
