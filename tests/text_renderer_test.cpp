@@ -11,6 +11,8 @@
 //     reach another.
 //   * Two kinds of face, one layout (ADR-0043): a smooth face (4-bit coverage)
 //     writes role<<4|coverage on a coverage canvas and raises on an indexed one.
+//   * A page (text_layout.hpp, Tomodachi #728): running text in a width, light
+//     markup in its faces, a height, and a window drawn at an offset.
 
 #include <enjin2/graphics/canvas.hpp>
 #include <enjin2/graphics/coverage_canvas.hpp>
@@ -24,6 +26,7 @@
 #include <enjin2/graphics/faces/rubik46.h>
 #include <enjin2/graphics/palette.hpp>
 #include <enjin2/graphics/text_renderer.hpp>
+#include <enjin2/graphics/text_layout.hpp>
 
 #include <cstdio>
 #include <stdexcept>
@@ -521,8 +524,140 @@ static void test_the_rubik_faces_have_ascii_and_latin1() {
     text::missingLog() = &text::defaultMissingLog;
 }
 
+// ---- a page: wrapped, styled text (Tomodachi #728) ---------------------------
+// The twin smooth face: ' ' 3, 'A' 5, 'B' 2 wide, lines 7 apart, ascent 5. kWide
+// is it with a 10-wide 'A' (a bold whose advances differ); kItalic is it again
+// under another name (a face only told apart by which it is).
+static GFXglyph kWideGlyphs[0x43 - 0x20];
+static GFXfont kWideFont;
+static Face kWide{"wide", &kWideFont, 5, 4, 4};
+static Face kItalic{"italic", &kSmoothFont, 5, 4, 4};
+
+static void buildWide() {
+    for (int i = 0; i < 0x43 - 0x20; ++i) kWideGlyphs[i] = kTwinGlyphs[1][i];
+    kWideGlyphs['A' - 0x20].xAdvance = 10;
+    kWideFont = kSmoothFont;
+    kWideFont.glyph = kWideGlyphs;
+}
+
+static std::vector<std::string> pageLines(const TextLayout& l) {
+    std::vector<std::string> v;
+    for (size_t i = 0; i < l.lineCount(); ++i) v.emplace_back(l.lineText(i));
+    return v;
+}
+
+static void test_a_page_breaks_at_words_and_paragraphs() {
+    printf("--- a page breaks at words, a blank line starts a paragraph, a long word breaks ---\n");
+    const TextFaces f{&kSmooth};
+    TextLayout l(f, "AA AA AAAAAA\n\nBB", 16);
+    ASSERT((pageLines(l) == std::vector<std::string>{"AA", "AA", "AAA", "AAA", "BB"}),
+           "AA|AA at the space, the 30-wide word in 15s, the paragraph on its own line");
+    ASSERT(l.line(1).top == 7 && l.line(3).top == 21 && l.line(4).top == 31,
+           "lines 7 apart, the paragraph half a line further");
+    ASSERT(l.height() == 38, "the height runs to the last line's bottom");
+
+    ASSERT((pageLines(TextLayout(f, "AA AA", 23)) == std::vector<std::string>{"AA AA"}), "23 wide fits in 23");
+    ASSERT((pageLines(TextLayout(f, "AA AA", 22)) == std::vector<std::string>{"AA", "AA"}), "but not in 22");
+    ASSERT((pageLines(TextLayout(f, "AA\nAA", 100)) == std::vector<std::string>{"AA AA"}),
+           "a single newline is a space");
+    const TextLayout gap(f, "AA\n  \r\nAA", 100);
+    ASSERT(gap.lineCount() == 2 && gap.line(1).top == 10, "a line of spaces is blank");
+    ASSERT(TextLayout(f, "", 100).height() == 0 && TextLayout(f, "\n\n", 100).lineCount() == 0, "no text, no height");
+    TextFaces pitch = f;
+    pitch.lineHeight = 9;
+    pitch.paragraphGap = 0;
+    const TextLayout p(pitch, "AA AA\n\nAA", 13);
+    ASSERT(p.line(1).top == 9 && p.line(2).top == 18 && p.height() == 27, "a set pitch and gap");
+}
+
+static void test_a_styled_run_takes_its_face() {
+    printf("--- # heading, *italic* and **bold** take their faces; anything else is as written ---\n");
+    const TextFaces f{&kSmooth, &kItalic, &kWide};
+    const TextLayout l(f, "A **A** *A*", 100);
+    ASSERT(l.lineCount() == 1 && l.lineText(0) == "A A A", "the markup is gone");
+    struct Want { const char* text; const Face* face; int x; };
+    const Want want[] = {{"A ", &kSmooth, 0}, {"A", &kWide, 8}, {" ", &kSmooth, 18}, {"A", &kItalic, 21}};
+    bool runs = l.spanCount(0) == 4;
+    for (size_t k = 0; runs && k < 4; ++k) {
+        const TextLayout::Span& s = l.span(0, k);
+        runs = l.spanText(s) == want[k].text && s.face == want[k].face && s.x == want[k].x;
+    }
+    ASSERT(runs, "regular, bold at 8, regular at 18 (bold's A is 10 wide), italic at 21");
+
+    ASSERT((pageLines(TextLayout(f, "A A **A**", 24)) == std::vector<std::string>{"A A", "A"}),
+           "the bold A's 10 px push it to the next line");
+    ASSERT(TextLayout(f, "A A A", 24).lineCount() == 1, "where a regular one fits");
+
+    for (const char* s : {"A * B", "**A", "A** B", "* A*", "*A *", "#A", "## A", " # A"}) {
+        const TextLayout w(f, s, 1000);
+        ASSERT(w.lineText(0) == std::string_view(s).substr(s[0] == ' ' ? 1 : 0) && w.spanCount(0) == 1 &&
+                   w.span(0, 0).face == &kSmooth,
+               s);
+    }
+
+    const TextLayout h(f, "# A*B*\nA", 100);
+    ASSERT(h.lineCount() == 2 && h.lineText(0) == "A*B*" && h.span(0, 0).face == &kWide && h.spanCount(0) == 1,
+           "a heading: its line in the heading face (the bold one by default), stars as written");
+    ASSERT(h.lineText(1) == "A" && h.line(1).top == 10, "the next line is a paragraph of its own");
+    TextFaces hf = f;
+    hf.heading = &kItalic;
+    ASSERT(TextLayout(hf, "# A", 100).span(0, 0).face == &kItalic, "a heading face of its own");
+}
+
+static void test_a_window_of_the_page() {
+    printf("--- a window of the page is drawn at an offset, in its rows only ---\n");
+    const TextLayout l(TextFaces{&kSmooth}, "AA AA AA AA", 13);  // four lines, tops 0 7 14 21
+    ASSERT(l.height() == 28, "four lines of 7");
+    ASSERT(l.firstLineAt(0) == 0 && l.firstLineAt(6) == 0 && l.firstLineAt(7) == 1 && l.firstLineAt(9) == 1 &&
+               l.firstLineAt(27) == 3 && l.firstLineAt(28) == 4,
+           "a window's first line is the first one with a row in it");
+
+    Bar b;
+    TextRenderer<RoleCoverage> t(b.c);
+    t.setFont(kPix).setTextColor(ROLE_MUTED).setTextWrap(TextOverflow::Ellipsis, 40);
+    const TextState before = b.c.text();
+    l.draw(b.c, 1, 5, 9, 10, ROLE_ACCENT);  // layout rows 9..18 at canvas rows 5..14
+    // Line 1's top lands at 3: A's rows 4..7, its first row (coverage 1..4) cut.
+    // Line 2's top lands at 10: A's rows 11..14, whole.
+    ASSERT(b.at(1, 4) == 0 && b.at(1, 5) == 0x45 && b.at(1, 7) == 0x4D, "line 1 from its second row, at x 1");
+    ASSERT(b.at(1, 11) == 0x41 && b.at(4, 14) == 0x4F && b.at(9, 14) == 0x4F, "line 2 whole, its two As");
+    bool outside = true;
+    for (int y = 0; y < 48; ++y)
+        for (int x = 0; x < 96; ++x)
+            if (b.at(x, y) && (y < 5 || y >= 15 || (y >= 8 && y < 11))) outside = false;
+    ASSERT(outside, "no ink outside the window, nor between the lines");
+    ASSERT(b.c.text().face == before.face && b.c.text().width == 40 && b.c.text().color == ROLE_MUTED &&
+               b.c.text().clipY1 == before.clipY1,
+           "the canvas's text state is as it was");
+
+    Bar clipped;
+    TextRenderer<RoleCoverage>(clipped.c).setClip(0, 0, 96, 13);
+    l.draw(clipped.c, 1, 5, 9, 10, ROLE_ACCENT);
+    ASSERT(clipped.at(1, 12) == 0x45 && clipped.at(1, 13) == 0, "inside the canvas's own clip window too");
+}
+
+static void test_the_manual_mock_breaks_as_drawn() {
+    printf("--- the Manual mock's page breaks where the mock does (Tomodachi #712, menu-manual) ---\n");
+    // The mock: rubik 28, 351 px wide, the title words bold italic.
+    const TextFaces f{&faces::rubik28, &faces::rubik28i, &faces::rubik28bi};
+    const TextLayout l(f,
+                       "**Medarot** Parts Collection was released for Game Boy in 1998. The main character is in a "
+                       "setting that appears to be a dream. Contains all parts from **Medarot**",
+                       351);
+    ASSERT((pageLines(l) == std::vector<std::string>{"Medarot Parts Collection", "was released for Game",
+                                                     "Boy in 1998. The main", "character is in a setting",
+                                                     "that appears to be a", "dream. Contains all parts",
+                                                     "from Medarot"}),
+           "seven lines, as in the mock");
+    ASSERT(l.span(0, 0).face == &faces::rubik28bi && l.spanText(l.span(0, 0)) == "Medarot" &&
+               l.span(6, 1).face == &faces::rubik28bi,
+           "Medarot in the bold face, both times");
+    ASSERT(l.height() == 7 * text::lineHeight(faces::rubik28), "seven lines of the body face");
+}
+
 int main() {
     buildTwins();
+    buildWide();
     test_the_rubik_faces_have_ascii_and_latin1();
     test_smooth_glyph_lands_as_role_and_coverage();
     test_both_depths_share_one_layout();
@@ -540,6 +675,10 @@ int main() {
     test_outline_under_the_whole_line();
     test_scope_and_cap_offset();
     test_missing_log_stops_after_64();
+    test_a_page_breaks_at_words_and_paragraphs();
+    test_a_styled_run_takes_its_face();
+    test_a_window_of_the_page();
+    test_the_manual_mock_breaks_as_drawn();
     printf("\ntext_renderer_test: %d passed, %d failed\n", passes, failures);
     return failures ? 1 : 0;
 }
