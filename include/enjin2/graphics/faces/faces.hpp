@@ -5,8 +5,8 @@
 // Only pixel faces are listed here, and so by Lua's gfx.setFont; a smooth face
 // (ADR-0043) is the Shell's, drawn on a coverage canvas and included by what
 // draws it: the dynamic bar's rubik19.h and rubik22.h; the high-res Shell's
-// rubik28.h (the Manual's body, with rubik28i.h and rubik28bi.h, Rubik
-// Italic), rubik32.h (a Menu sheet row, a card's name) and rubik46.h (the
+// rubik28.h (the Manual's body, with rubik28b.h, its upright bold, and
+// rubik28i.h and rubik28bi.h, Rubik Italic), rubik32.h (a Menu sheet row, a card's name) and rubik46.h (the
 // Settings list). The Shell's strip draws its clock in rubik19 and its tab
 // names and the room's labels in rubik22.
 

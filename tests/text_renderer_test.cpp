@@ -20,6 +20,7 @@
 #include <enjin2/graphics/faces/rubik19.h>
 #include <enjin2/graphics/faces/rubik22.h>
 #include <enjin2/graphics/faces/rubik28.h>
+#include <enjin2/graphics/faces/rubik28b.h>
 #include <enjin2/graphics/faces/rubik28bi.h>
 #include <enjin2/graphics/faces/rubik28i.h>
 #include <enjin2/graphics/faces/rubik32.h>
@@ -504,8 +505,8 @@ static void test_the_rubik_faces_have_ascii_and_latin1() {
     // Runs before anything fills reportMissing's 64 slots, so a missing glyph is logged.
     text::missingLog() = &countingLog;
     g_logged = 0;
-    for (const Face* f : {&faces::rubik19, &faces::rubik22, &faces::rubik28, &faces::rubik28i, &faces::rubik28bi,
-                          &faces::rubik32, &faces::rubik46}) {
+    for (const Face* f : {&faces::rubik19, &faces::rubik22, &faces::rubik28, &faces::rubik28b, &faces::rubik28i,
+                          &faces::rubik28bi, &faces::rubik32, &faces::rubik46}) {
         for (uint32_t cp = 0x20; cp <= 0xFF; ++cp) {
             if (cp > 0x7E && cp < 0xA0) continue;  // DEL and the C1 controls: no characters
             if (cp == 0xAD) continue;              // the soft hyphen: invisible, no glyph
