@@ -605,6 +605,22 @@ static void test_a_styled_run_takes_its_face() {
     ASSERT(TextLayout(hf, "# A", 100).span(0, 0).face == &kItalic, "a heading face of its own");
 }
 
+static void test_a_page_built_up_of_plain_paragraphs() {
+    printf("--- append(): plain paragraphs, each in its face, pitch and gap; no markup is read ---\n");
+    TextLayout l;
+    l.reset(13);
+    l.append(kSmooth, "AA AA", 11, 6);
+    l.append(kPix, "*A* #A", 0, 3);
+    l.append(kPix, "", 9, 9);
+    ASSERT((pageLines(l) == std::vector<std::string>{"AA", "AA", "*A*", "#A"}), "broken in 13, as written");
+    ASSERT(l.line(0).top == 0 && l.line(1).top == 11 && l.line(2).top == 25 && l.line(3).top == 32 && l.height() == 39,
+           "no gap above the first, none for the empty one; a pitch of its own, else the face's");
+    ASSERT(l.span(0, 0).face == &kSmooth && l.span(2, 0).face == &kPix, "each in its face");
+    ASSERT(l.line(0).ascent == 7 && l.line(2).ascent == 5, "the capitals centred in the pitch");
+    l.reset(100);
+    ASSERT(l.lineCount() == 0 && l.height() == 0 && l.text().empty(), "reset empties it");
+}
+
 static void test_a_window_of_the_page() {
     printf("--- a window of the page is drawn at an offset, in its rows only ---\n");
     const TextLayout l(TextFaces{&kSmooth}, "AA AA AA AA", 13);  // four lines, tops 0 7 14 21
@@ -678,6 +694,7 @@ int main() {
     test_missing_log_stops_after_64();
     test_a_page_breaks_at_words_and_paragraphs();
     test_a_styled_run_takes_its_face();
+    test_a_page_built_up_of_plain_paragraphs();
     test_a_window_of_the_page();
     test_the_manual_mock_breaks_as_drawn();
     printf("\ntext_renderer_test: %d passed, %d failed\n", passes, failures);

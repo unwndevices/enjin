@@ -17,6 +17,11 @@
 // Lines break at spaces, the spaces at a break dropped; a word wider than the
 // width breaks inside it. A styled run's advances are its own face's, so a
 // bold word can push the line's break.
+//
+// A page with no markup in it (a licence, credits) is built up instead, a
+// paragraph at a time: reset(width), then append(face, text, pitch, gap) for
+// each one, every character as written, the face, the pitch and the space
+// above it the caller's. A long page can be laid out over several frames so.
 
 #include "canvas.hpp"
 #include "face.hpp"
@@ -68,11 +73,7 @@ public:
         if (!faces_.italic) faces_.italic = faces_.regular;
         if (!faces_.bold) faces_.bold = faces_.regular;
         if (!faces_.heading) faces_.heading = faces_.bold;
-        width_ = width;
-        text_.clear();
-        lines_.clear();
-        spans_.clear();
-        height_ = 0;
+        reset(width);
 
         std::string para;
         bool open = false;
@@ -101,6 +102,28 @@ public:
             at = nl + 1;
         }
         flush();
+    }
+
+    /// An empty page @p width px wide, for append().
+    void reset(int width) {
+        width_ = width;
+        text_.clear();
+        lines_.clear();
+        spans_.clear();
+        height_ = 0;
+    }
+
+    /// Add @p plain, one paragraph with no markup read in it, under what is
+    /// there: in @p face, @p pitch px a line (0: the face's line height) with
+    /// the capitals centred in it, so faces of two sizes at one pitch keep an
+    /// even rhythm; @p gap px above it, none above the page's first line. No
+    /// line for an empty text.
+    void append(const Face& face, std::string_view plain, int pitch = 0, int gap = 0) {
+        if (pitch <= 0) pitch = text::lineHeight(face);
+        std::vector<Cell> cells;
+        cells.reserve(plain.size());
+        for (size_t i = 0; i < plain.size();) cell(plain, i, &face, cells);
+        breakLines(cells, pitch, (pitch - face.capHeight) / 2 + face.capHeight, gap);
     }
 
     int width() const { return width_; }
@@ -224,14 +247,18 @@ private:
         } else {
             emphasis(p, cells);
         }
+        const Face& base = heading ? *faces_.heading : *faces_.regular;
+        breakLines(cells, heading ? std::max(bodyPitch(), text::lineHeight(base)) : bodyPitch(), base.ascent, gap());
+    }
+
+    /// The lines of one paragraph under the last, @p space px below it.
+    void breakLines(const std::vector<Cell>& cells, int pitch, int ascent, int space) {
         const size_t n = cells.size();
         size_t s = 0;
         while (s < n && cells[s].space) ++s;
         if (s == n) return;
 
-        const Face& base = heading ? *faces_.heading : *faces_.regular;
-        const int pitch = heading ? std::max(bodyPitch(), text::lineHeight(base)) : bodyPitch();
-        int top = lines_.empty() ? 0 : height_ + gap();
+        int top = lines_.empty() ? 0 : height_ + space;
         while (s < n) {
             int w = 0;
             size_t lastBreak = SIZE_MAX, i = s;
@@ -244,7 +271,7 @@ private:
             size_t end = e;
             while (end > s && cells[end - 1].space) --end;
 
-            Line l{top, pitch, base.ascent, cells[s].start, cells[end - 1].start + cells[end - 1].len,
+            Line l{top, pitch, ascent, cells[s].start, cells[end - 1].start + cells[end - 1].len,
                    static_cast<uint32_t>(spans_.size()), 0};
             int x = 0;
             for (size_t k = s; k < end; ++k) {
