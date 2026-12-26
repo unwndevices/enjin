@@ -11,6 +11,7 @@
 
 #include "canvas.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -31,6 +32,28 @@ struct RoleCoverage {
     constexpr bool operator==(const RoleCoverage& o) const { return value == o.value; }
     constexpr bool operator!=(const RoleCoverage& o) const { return value != o.value; }
 };
+
+/// Call fn(i, coverage) for each inked pixel of a row of a smooth glyph
+/// (ICanvas::drawGlyphRow): a canvas's own drawGlyphRow is this and what it
+/// does to one of its bytes.
+template <typename Fn>
+inline void forEachInk(const uint8_t* nibbles, int first, int count, Fn&& fn) {
+    const uint8_t* p = nibbles + (first >> 1);
+    int i = 0;
+    if ((first & 1) && count > 0) {
+        if (const uint8_t c = *p & 0x0F) fn(0, c);
+        ++p;
+        i = 1;
+    }
+    for (; i + 1 < count; i += 2) {
+        const uint8_t two = *p++;
+        if (!two) continue;
+        if (const uint8_t c = two >> 4) fn(i, c);
+        if (const uint8_t c = two & 0x0F) fn(i + 1, c);
+    }
+    if (i < count)
+        if (const uint8_t c = *p >> 4) fn(i, c);
+}
 
 /**
  * @brief A coverage canvas over bytes someone else owns (row-major, @p width
@@ -54,8 +77,17 @@ public:
         std::memset(bytes_, c.value, static_cast<size_t>(width_) * height_);
     }
     void fill(const Rect& r, RoleCoverage c) override {
-        for (int y = r.y; y < r.y + r.height; ++y)
-            for (int x = r.x; x < r.x + r.width; ++x) setPixel(static_cast<int16_t>(x), static_cast<int16_t>(y), c);
+        const int x0 = std::max<int>(r.x, 0), x1 = std::min<int>(r.x + r.width, width_);
+        const int y0 = std::max<int>(r.y, 0), y1 = std::min<int>(r.y + r.height, height_);
+        if (x1 <= x0) return;
+        for (int y = y0; y < y1; ++y) std::memset(bytes_ + y * width_ + x0, c.value, static_cast<size_t>(x1 - x0));
+    }
+    void drawGlyphRow(int x, int y, const uint8_t* nibbles, int first, int count, uint8_t role) override {
+        uint8_t* to = bytes_ + y * width_ + x;
+        const uint8_t ink = static_cast<uint8_t>(role << 4);
+        forEachInk(nibbles, first, count, [to, ink](int i, uint8_t c) {
+            if ((to[i] & 0x0F) <= c) to[i] = ink | c;
+        });
     }
 
     uint8_t* bytes() { return bytes_; }

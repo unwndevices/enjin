@@ -63,10 +63,20 @@ public:
     RoleCoverage getPixel(int16_t, int16_t) const override { return RoleCoverage(); }
     void clear(RoleCoverage c = RoleCoverage()) override;
     void fill(const Rect& r, RoleCoverage c) override;
+    void drawGlyphRow(int x, int y, const uint8_t* nibbles, int first, int count, uint8_t role) override;
 
 private:
     CoverageCanvas& target_;
 };
+
+/// What is left of coverage @p had once @p cut (0..15) is taken out of it.
+constexpr uint8_t coverageLeft(int had, int cut) { return static_cast<uint8_t>((had * (15 - cut) + 7) / 15); }
+
+/// @p b less a cut of @p cut: its role at the coverage left, 0 when none is.
+constexpr uint8_t cutByte(uint8_t b, int cut) {
+    const uint8_t left = coverageLeft(b & 0x0F, cut);
+    return left ? static_cast<uint8_t>((b & 0xF0) | left) : uint8_t(0);
+}
 
 }  // namespace enjin2
 

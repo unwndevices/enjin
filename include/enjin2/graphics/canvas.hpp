@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -17,6 +18,8 @@
 
 namespace enjin2
 {
+
+struct RoleCoverage;  // coverage_canvas.hpp
 
 /**
  * @file canvas.hpp
@@ -93,6 +96,30 @@ namespace enjin2
         {
             for (int16_t i = 0; i < count; ++i)
                 setPixel(static_cast<int16_t>(x + i), y, pixels[i]);
+        }
+
+        /**
+         * @brief A row of a smooth glyph in @p role: @p count coverages from
+         *        nibble @p first of @p nibbles (two a byte, the left one high)
+         *        to x..x+count-1 on row y, all on the canvas. Where ink is
+         *        already, the more covered pixel stays; a tie goes to this row.
+         *
+         * Only a coverage canvas (coverage_canvas.hpp) or a view of one is
+         * asked. The default is getPixel and setPixel a pixel; whoever holds
+         * the bytes writes the row at once, with the same result.
+         */
+        virtual void drawGlyphRow(int x, int y, const uint8_t *nibbles, int first, int count, uint8_t role)
+        {
+            if constexpr (std::is_same_v<TPixel, RoleCoverage>)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    const int n = first + i;
+                    const uint8_t c = (n & 1) ? (nibbles[n >> 1] & 0x0F) : (nibbles[n >> 1] >> 4);
+                    const auto px = static_cast<int16_t>(x + i), py = static_cast<int16_t>(y);
+                    if (c && getPixel(px, py).coverage() <= c) setPixel(px, py, TPixel(role, c));
+                }
+            }
         }
 
         /**

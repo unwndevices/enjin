@@ -30,6 +30,7 @@
 #include <enjin2/graphics/text_layout.hpp>
 
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -450,6 +451,55 @@ static void test_smooth_glyph_lands_as_role_and_coverage() {
     ASSERT(px.at(0, 1) == 0x2F && px.at(3, 4) == 0x2F, "a pixel face on a coverage canvas writes full coverage");
 }
 
+/// A view that has only getPixel and setPixel: smooth type on it is written a
+/// pixel at a time.
+struct ByPixel : ICanvas<RoleCoverage> {
+    CoverageCanvas& c;
+    explicit ByPixel(CoverageCanvas& to) : c(to) {}
+    uint16_t getWidth() const override { return c.getWidth(); }
+    uint16_t getHeight() const override { return c.getHeight(); }
+    void setPixel(int16_t x, int16_t y, RoleCoverage v) override { c.setPixel(x, y, v); }
+    RoleCoverage getPixel(int16_t x, int16_t y) const override { return c.getPixel(x, y); }
+    void clear(RoleCoverage v) override { c.clear(v); }
+    void fill(const Rect& r, RoleCoverage v) override { c.fill(r, v); }
+};
+
+static void test_smooth_type_cut_at_an_edge_is_the_whole_cut() {
+    printf("--- smooth type over ink, cut anywhere: the whole line's pixels inside, none outside ---\n");
+    const auto& f = faces::rubik19;
+    const auto draw = [&](ICanvas<RoleCoverage>& on, int x, int y, bool outline) {
+        TextRenderer<RoleCoverage> t(on);
+        t.setFont(f).setTextColor(ROLE_TEXT).setOutline(outline, ROLE_SURFACE).draw("(jW) fy", x, y);
+    };
+    const auto ground = [](Bar& b) {
+        for (int i = 0; i < 96 * 48; ++i) b.bytes[i] = static_cast<uint8_t>(ROLE_ACCENT << 4 | (i * 7 % 16));
+    };
+    int bad = 0, inked = 0;
+    for (int outline = 0; outline < 2; ++outline)
+        for (int x = -30; x < 90; x += 3)
+            for (int y = -20; y < 44; y += 5) {
+                Bar rows, pixels, under;
+                ground(rows), ground(pixels), ground(under);
+                ByPixel view(pixels.c);
+                draw(rows.c, x, y, outline);
+                draw(view, x, y, outline);
+                bad += std::memcmp(rows.bytes, pixels.bytes, sizeof rows.bytes) != 0;
+                inked += std::memcmp(rows.bytes, under.bytes, sizeof rows.bytes) != 0;
+                // The same line through a clip window: what is in it, as above.
+                Bar clipped;
+                ground(clipped);
+                TextRenderer<RoleCoverage>(clipped.c).setClip(11, 9, 38, 20);
+                draw(clipped.c, x, y, outline);
+                for (int py = 0; py < 48; ++py)
+                    for (int px = 0; px < 96; ++px) {
+                        const bool in = px >= 11 && px < 49 && py >= 9 && py < 29;
+                        bad += clipped.at(px, py) != (in ? rows : under).at(px, py);
+                    }
+            }
+    ASSERT(inked > 100, "most of the places put ink on the canvas");
+    ASSERT(bad == 0, "written a row at a time as a pixel at a time, and cut where it is told");
+}
+
 static void test_both_depths_share_one_layout() {
     printf("--- a pixel face and a smooth face with one glyph table lay out alike ---\n");
     struct Case { const char* s; TextOverflow o; int16_t w; int x; TextAlign a; uint8_t size; };
@@ -677,6 +727,7 @@ int main() {
     buildWide();
     test_the_rubik_faces_have_ascii_and_latin1();
     test_smooth_glyph_lands_as_role_and_coverage();
+    test_smooth_type_cut_at_an_edge_is_the_whole_cut();
     test_both_depths_share_one_layout();
     test_smooth_face_on_an_indexed_canvas_raises();
     test_line_width_under_the_rule();

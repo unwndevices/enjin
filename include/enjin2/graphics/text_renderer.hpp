@@ -35,6 +35,7 @@
 #include "palette.hpp"
 #include "text_state.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
@@ -498,6 +499,24 @@ private:
         if (gx1 <= cx0 || gx0 >= cx1 || gy1 <= s_.clipY0 || gy0 >= s_.clipY1) return g->xAdvance;
         const uint8_t* bits = f.font->bitmap + g->bitmapOffset;
         if constexpr (kCoverage) {
+            if (f.bits == 4 && size == 1 && (outlinePass || !s_.hasEffect)) {
+                // A pixel for a pixel in one role: a row at a time.
+                const int x0 = std::max(gx0, std::max(cx0, 0));
+                const int x1 = std::min(gx1, std::min<int>(cx1, canvas_.getWidth()));
+                const int y0 = std::max(gy0, std::max<int>(s_.clipY0, 0));
+                const int y1 = std::min(gy1, std::min<int>(s_.clipY1, canvas_.getHeight()));
+                const uint8_t role = outlinePass ? s_.outlineColor : s_.color;
+                if (x1 <= x0) return g->xAdvance;
+                for (int y = y0; y < y1; ++y) {
+                    const int first = (y - gy0) * g->width + (x0 - gx0);
+                    canvas_.drawGlyphRow(x0, y, bits, first, x1 - x0, role);
+#if ENJIN2_CORNER_WATCH
+                    if (!outlinePass && ink_)
+                        forEachInk(bits, first, x1 - x0, [&](int i, uint8_t) { ink_->pixel(x0 + i, y); });
+#endif
+                }
+                return g->xAdvance;
+            }
             if (f.bits == 4) {
                 // Two pixels a byte, the left one in the high nibble.
                 int n = 0;

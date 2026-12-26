@@ -162,12 +162,40 @@ static void test_clip() {
     ASSERT(full && big.guardsClean(), "a shape over the whole canvas fills it and stops at its edges");
 }
 
+static void test_corners_mirror_wherever_it_is_cut() {
+    printf("--- a shape's corners mirror, and one half off the canvas has the corners it shows ---\n");
+    Board whole(80, 60);
+    fillRoundRect(whole.c, Rect(8, 6, 61, 45), 18, CoverageInk::paint(ROLE_ACCENT));
+    bool mirrors = true;
+    for (int y = 6; y < 51; ++y)
+        for (int x = 8; x < 69; ++x) {
+            const uint8_t b = whole.at(x, y);
+            mirrors &= b == whole.at(76 - x, y) && b == whole.at(x, 56 - y);
+        }
+    ASSERT(mirrors, "left and right, top and bottom");
+    bool same = true;
+    for (int dx : {-40, 0, 45})
+        for (int dy : {-30, 0, 33}) {
+            Board cut(80, 60);
+            fillRoundRect(cut.c, Rect(int16_t(8 + dx), int16_t(6 + dy), 61, 45), 18, CoverageInk::paint(ROLE_ACCENT));
+            for (int y = 0; y < 60; ++y)
+                for (int x = 0; x < 80; ++x) {
+                    const int wx = x - dx, wy = y - dy;
+                    const bool on = wx >= 0 && wx < 80 && wy >= 0 && wy < 60;
+                    same &= cut.at(x, y) == (on ? whole.at(wx, wy) : 0);
+                }
+            same &= cut.guardsClean();
+        }
+    ASSERT(same, "moved over any edge, the part on the canvas is the same");
+}
+
 int main() {
     test_pill_edges_on_the_panel();
     test_outline();
     test_cut_out();
     test_shapes_over_ink();
     test_clip();
+    test_corners_mirror_wherever_it_is_cut();
     printf("\ncoverage_shapes_test: %d passed, %d failed\n", passes, failures);
     return failures ? 1 : 0;
 }

@@ -95,8 +95,7 @@ void compose(uint8_t& b, int a, CoverageInk ink) {
     if (a <= 0) return;
     const int had = b & 0x0F, role = b >> 4;
     if (ink.cut) {
-        const int left = (had * (15 - a) + 7) / 15;
-        b = left ? uint8_t(role << 4 | left) : 0;
+        b = cutByte(b, a);
         return;
     }
     if (a >= 15 || had == 0) {
@@ -146,15 +145,60 @@ void draw(CoverageCanvas& canvas, const Shape& outer, const Shape& inner, Covera
 
 constexpr Shape kNothing{0, 0, 0, 0, 0};
 
+/// The sides on whole pixels (a circle's too), so that the pixels mirror in
+/// both middles: one corner's shares are all four's.
+bool onPixels(const Shape& s) {
+    const auto whole = [](float v) { return v == std::floor(v); };
+    return whole(s.x0) && whole(s.y0) && whole(s.x1) && whole(s.y1);
+}
+
+/// @p s filled, its sides on whole pixels: a corner's areas are worked out for
+/// the top left one and laid in the four.
+void fillMirrored(CoverageCanvas& canvas, const Shape& s, CoverageInk ink) {
+    const int w = canvas.getWidth(), h = canvas.getHeight();
+    const int x0 = int(s.x0), x1 = int(s.x1), y0 = int(s.y0), y1 = int(s.y1);
+    uint8_t* bytes = canvas.bytes();
+    for (int top = y0; top <= y1 - 1 - (top - y0); ++top) {
+        const int bottom = y1 - 1 - (top - y0);
+        uint8_t* lines[2];
+        int count = 0;
+        if (top >= 0 && top < h) lines[count++] = bytes + size_t(top) * w;
+        if (bottom != top && bottom >= 0 && bottom < h) lines[count++] = bytes + size_t(bottom) * w;
+        if (count == 0) continue;
+        const Row o = row(s, top);
+        const auto put = [&](int px, int a) {
+            if (px >= 0 && px < w)
+                for (int i = 0; i < count; ++i) compose(lines[i][px], a, ink);
+        };
+        // The edge's pixels, to the full run or, with none, to the middle.
+        const bool full = o.full0 < o.full1;
+        for (int px = o.touch0; px < (full ? o.full0 : x0 + (x1 - x0 + 1) / 2); ++px) {
+            const int mirror = x0 + x1 - 1 - px;
+            if (px >= w || mirror < 0) break;
+            const int a = quantise(area(s, px, top));
+            put(px, a);
+            if (mirror != px) put(mirror, a);
+        }
+        const int from = std::max(0, o.full0), to = std::min(w, o.full1);
+        for (int i = 0; full && i < count; ++i) run(lines[i] + from, to - from, ink);
+    }
+}
+
+void fill(CoverageCanvas& canvas, const Shape& s, CoverageInk ink) {
+    if (empty(s)) return;
+    if (onPixels(s)) fillMirrored(canvas, s, ink);
+    else draw(canvas, s, kNothing, ink);
+}
+
 }  // namespace
 
 void fillRoundRect(CoverageCanvas& canvas, const Rect& r, int radius, CoverageInk ink) {
-    draw(canvas, shape(r.x, r.y, float(r.x + r.width), float(r.y + r.height), float(radius)), kNothing, ink);
+    fill(canvas, shape(r.x, r.y, float(r.x + r.width), float(r.y + r.height), float(radius)), ink);
 }
 
 void fillCircle(CoverageCanvas& canvas, float cx, float cy, float radius, CoverageInk ink) {
     if (radius <= 0) return;
-    draw(canvas, shape(cx - radius, cy - radius, cx + radius, cy + radius, radius), kNothing, ink);
+    fill(canvas, shape(cx - radius, cy - radius, cx + radius, cy + radius, radius), ink);
 }
 
 void strokeRoundRect(CoverageCanvas& canvas, const Rect& r, int radius, int width, CoverageInk ink) {
@@ -167,6 +211,11 @@ void strokeRoundRect(CoverageCanvas& canvas, const Rect& r, int radius, int widt
 
 void CoverageCut::setPixel(int16_t x, int16_t y, RoleCoverage c) {
     if (target_.inBounds(x, y)) compose(target_.bytes()[y * target_.getWidth() + x], c.coverage(), CoverageInk::cutOut());
+}
+
+void CoverageCut::drawGlyphRow(int x, int y, const uint8_t* nibbles, int first, int count, uint8_t) {
+    uint8_t* to = target_.bytes() + y * target_.getWidth() + x;
+    forEachInk(nibbles, first, count, [to](int i, uint8_t c) { to[i] = cutByte(to[i], c); });
 }
 
 void CoverageCut::clear(RoleCoverage c) {
